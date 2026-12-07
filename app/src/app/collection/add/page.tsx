@@ -219,7 +219,7 @@ export default function AddBottlePage() {
         fetch("/api/bottles/enrich", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name: b.name, producer: b.producer ?? "" }),
+          body: JSON.stringify({ name: b.name, producer: b.producer ?? "", category: b.category, subcategory: b.subcategory }),
         })
           .then(r => r.ok ? r.json() : null)
           .then(enriched => {
@@ -248,16 +248,16 @@ export default function AddBottlePage() {
     setError(failNote);
     setStep("select");
 
-    // Enrich each bottle in parallel
-    initial.forEach((bottle, idx) => {
+    // Enrich a few bottles at a time (image search sites throttle bursts of requests)
+    mapLimit(initial, 3, (bottle, idx) => {
       if (!bottle.name) {
         setDetected(prev => prev.map((b, i) => i === idx ? { ...b, enriching: false } : b));
-        return;
+        return Promise.resolve();
       }
-      fetch("/api/bottles/enrich", {
+      return fetch("/api/bottles/enrich", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: bottle.name, producer: bottle.producer }),
+        body: JSON.stringify({ name: bottle.name, producer: bottle.producer, category: bottle.category, subcategory: bottle.subcategory, vintage: bottle.vintage }),
       })
         .then(r => r.ok ? r.json() : null)
         .then(enriched => {

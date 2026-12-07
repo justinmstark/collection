@@ -11,35 +11,6 @@ async function getDDGVqd(query: string): Promise<string | null> {
   } catch { return null; }
 }
 
-export async function searchProductImage(name: string, producer: string): Promise<string | null> {
-  const query = [name, producer, "whisky bottle product"].filter(Boolean).join(" ");
-  const vqd = await getDDGVqd(query);
-  if (!vqd) return null;
-
-  try {
-    const res = await fetch(
-      `https://duckduckgo.com/i.js?q=${encodeURIComponent(query)}&o=json&p=1&s=0&u=bing&f=,,,,,&l=us-en&vqd=${vqd}`,
-      { headers: { "User-Agent": UA, Referer: "https://duckduckgo.com/" }, signal: AbortSignal.timeout(8000) }
-    );
-    if (!res.ok) return null;
-    const data = await res.json();
-    const urls: string[] = (data.results ?? []).map((r: { image: string }) => r.image).filter(Boolean);
-    // Try each until we get a real downloadable image > 20kb
-    for (const url of urls.slice(0, 10)) {
-      try {
-        const r = await fetch(url, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(8000) });
-        if (!r.ok) continue;
-        const ct = r.headers.get("content-type")?.split(";")[0].trim() ?? "";
-        if (!["image/jpeg", "image/png", "image/webp"].includes(ct)) continue;
-        const len = parseInt(r.headers.get("content-length") ?? "0");
-        if (len > 0 && len < 20000) continue;
-        return url;
-      } catch { continue; }
-    }
-    return null;
-  } catch { return null; }
-}
-
 export async function searchPrice(name: string, producer: string): Promise<number | null> {
   const query = `${name} ${producer} price AUD buy`;
   const vqd = await getDDGVqd(query.replace("images", ""));

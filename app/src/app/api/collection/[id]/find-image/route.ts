@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { findBottleImageOptions } from "@/lib/imageSearch";
 
 export const dynamic = 'force-dynamic';
 
@@ -11,6 +12,7 @@ interface ImageResult {
   url: string;
   title: string;
   source: string;
+  verified?: boolean;
 }
 
 async function trySmwsScrape(smwsCode: string): Promise<ImageResult | null> {
@@ -30,30 +32,6 @@ async function trySmwsScrape(smwsCode: string): Promise<ImageResult | null> {
     return null;
   } catch {
     return null;
-  }
-}
-
-async function bingImageSearch(query: string): Promise<ImageResult[]> {
-  try {
-    const q = encodeURIComponent(query);
-    const res = await fetch(`https://www.bing.com/images/search?q=${q}&first=1`, {
-      headers: {
-        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "Accept": "text/html",
-        "Accept-Language": "en-US,en;q=0.9",
-      },
-      signal: AbortSignal.timeout(10000),
-    });
-    if (!res.ok) return [];
-    const html = await res.text();
-    const matches = [...html.matchAll(/mediaurl=(https?[^&"]+)/g)];
-    return matches.slice(0, 6).map((m) => ({
-      url: decodeURIComponent(m[1]),
-      title: query,
-      source: new URL(decodeURIComponent(m[1])).hostname,
-    }));
-  } catch {
-    return [];
   }
 }
 
@@ -82,12 +60,14 @@ export async function GET(_req: NextRequest, { params }: Params) {
   const producer = item.product?.producerId
     ? (await db.producer.findUnique({ where: { id: item.product.producerId } }))?.name ?? ""
     : "";
-  const category = item.product?.category ?? "spirits";
-  const categoryTerm = category === "wine" ? "wine bottle" : category === "spirits" ? "bottle" : "whisky bottle";
-  const query = [name, producer, categoryTerm].filter(Boolean).join(" ");
-
-  const bingResults = await bingImageSearch(query);
-  results.push(...bingResults);
+  const options = await findBottleImageOptions({
+    name,
+    producer,
+    category: item.product?.category,
+    subcategory: item.product?.subcategory,
+    vintage: item.product?.vintage,
+  });
+  results.push(...options.filter(o => !results.some(r => r.url === o.url)));
 
   return NextResponse.json(results.slice(0, 6));
 }

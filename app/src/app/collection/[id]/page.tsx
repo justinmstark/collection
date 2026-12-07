@@ -41,7 +41,7 @@ interface Item {
   valuations: Valuation[];
 }
 
-interface ImageResult { url: string; title: string; source: string }
+interface ImageResult { url: string; title: string; source: string; verified?: boolean }
 
 const STATUS_COLORS: Record<string, string> = {
   sealed: "bg-emerald-900/60 text-emerald-300 border border-emerald-700/40",
@@ -293,6 +293,11 @@ export default function BottleDetailPage({ params }: { params: Promise<{ id: str
                             className="w-full h-full object-cover"
                             onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }}
                           />
+                          {result.verified && (
+                            <span className="absolute top-1 left-1 text-[9px] px-1.5 py-0.5 rounded border bg-emerald-900/70 text-emerald-300 border-emerald-700/40">
+                              Best match
+                            </span>
+                          )}
                         </div>
                         <p className="text-xs text-gray-600 truncate mt-1">{result.source}</p>
                         <button
