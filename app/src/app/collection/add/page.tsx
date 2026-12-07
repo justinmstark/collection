@@ -28,6 +28,50 @@ interface DetectedBottle extends BottleData {
   enriching: boolean;
   productImageUrl: string | null;
   price: number | null;
+  // Photo this bottle was found in, and whether it was the only bottle in it
+  sourceIndex: number;
+  soleInPhoto: boolean;
+}
+
+interface UploadImage {
+  file: File;
+  preview: string;
+  previewFailed: boolean;
+}
+
+type RawBottle = Record<string, unknown>;
+
+function toBottleData(b: RawBottle): BottleData {
+  return {
+    name: (b.name as string) ?? "",
+    producer: (b.producer as string) ?? "",
+    region: (b.region as string) ?? "",
+    country: (b.country as string) ?? "",
+    category: (b.category as string) ?? "whisky",
+    subcategory: (b.subcategory as string) ?? "",
+    age: b.age != null ? String(b.age) : "",
+    abv: b.abv != null ? String(b.abv) : "",
+    caskType: (b.caskType as string) ?? "",
+    description: (b.description as string) ?? "",
+    smwsCode: (b.smwsCode as string) ?? "",
+    vintage: "",
+    drinkFrom: "",
+    drinkUntil: "",
+  };
+}
+
+// Run async tasks with at most `limit` in flight.
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T, i: number) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  async function worker() {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i], i);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
 }
 
 const empty: BottleData = {
@@ -52,9 +96,10 @@ export default function AddBottlePage() {
   const fileRef = useRef<HTMLInputElement>(null);
 
   const [step, setStep] = useState<"upload" | "detecting" | "select" | "form" | "saving">("upload");
-  const [preview, setPreview] = useState<string | null>(null);
-  const [previewFailed, setPreviewFailed] = useState(false);
-  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [images, setImages] = useState<UploadImage[]>([]);
+  // Photo used by the single-bottle form (preview + upload on save)
+  const [formImageIndex, setFormImageIndex] = useState(0);
+  const [scanProgress, setScanProgress] = useState<{ done: number; total: number } | null>(null);
   const [detected, setDetected] = useState<DetectedBottle[]>([]);
   const [savingProgress, setSavingProgress] = useState<{ done: number; total: number } | null>(null);
   const [error, setError] = useState("");
@@ -69,61 +114,72 @@ export default function AddBottlePage() {
 
   if (!session) return <div className="text-gray-500 flex items-center justify-center h-64">Redirecting…</div>;
 
-  function handleFile(file: File) {
-    setImageFile(file);
-    setPreviewFailed(false);
-    setPreview(URL.createObjectURL(file));
+  const formImage = images[formImageIndex] ?? null;
+
+  function addFiles(files: FileList | File[] | null) {
+    if (!files) return;
+    const added = Array.from(files).map(file => ({ file, preview: URL.createObjectURL(file), previewFailed: false }));
+    if (added.length) setImages(prev => [...prev, ...added]);
+    setError("");
+  }
+
+  function removeImage(idx: number) {
+    setImages(prev => {
+      URL.revokeObjectURL(prev[idx].preview);
+      return prev.filter((_, i) => i !== idx);
+    });
+  }
+
+  function markPreviewFailed(idx: number) {
+    setImages(prev => prev.map((img, i) => i === idx ? { ...img, previewFailed: true } : img));
   }
 
   function handleDrop(e: React.DragEvent) {
     e.preventDefault();
-    const file = e.dataTransfer.files[0];
-    if (file) handleFile(file);
+    addFiles(e.dataTransfer.files);
   }
 
   async function handleIdentify() {
-    if (!imageFile) return;
+    if (images.length === 0) return;
     setStep("detecting");
     setError("");
+    setScanProgress({ done: 0, total: images.length });
 
-    const fd = new FormData();
-    fd.append("image", imageFile);
-    const res = await fetch("/api/bottles/identify-multi", { method: "POST", body: fd });
+    // Scan each photo (each may contain several bottles), a few at a time
+    const results = await mapLimit(images, 3, async (img) => {
+      try {
+        const fd = new FormData();
+        fd.append("image", img.file);
+        const res = await fetch("/api/bottles/identify-multi", { method: "POST", body: fd });
+        return res.ok ? ((await res.json()) as RawBottle[]) : null;
+      } catch {
+        return null;
+      } finally {
+        setScanProgress(prev => prev ? { ...prev, done: prev.done + 1 } : null);
+      }
+    });
+    setScanProgress(null);
 
-    if (!res.ok) {
-      setError("Identification failed — try again or add manually");
-      setStep("upload");
-      return;
-    }
-
-    const bottles: Array<Record<string, unknown>> = await res.json();
+    const failed = results.filter(r => r === null).length;
+    const bottles = results.flatMap((r, sourceIndex) =>
+      (r ?? []).map(b => ({ raw: b, sourceIndex, soleInPhoto: r!.length === 1 }))
+    );
+    const failNote = failed ? `${failed} of ${images.length} photo${images.length !== 1 ? "s" : ""} couldn't be scanned` : "";
 
     if (bottles.length === 0) {
-      setError("No bottles identified — try a clearer photo or add manually");
+      setError(failed === images.length
+        ? "Identification failed — try again or add manually"
+        : "No bottles identified — try clearer photos or add manually");
       setStep("upload");
       return;
     }
 
     if (bottles.length === 1) {
       // Single bottle: go to the detailed form flow
-      const b = bottles[0];
-      const bottleForm: BottleData = {
-        name: (b.name as string) ?? "",
-        producer: (b.producer as string) ?? "",
-        region: (b.region as string) ?? "",
-        country: (b.country as string) ?? "",
-        category: (b.category as string) ?? "whisky",
-        subcategory: (b.subcategory as string) ?? "",
-        age: b.age != null ? String(b.age) : "",
-        abv: b.abv != null ? String(b.abv) : "",
-        caskType: (b.caskType as string) ?? "",
-        description: (b.description as string) ?? "",
-        smwsCode: (b.smwsCode as string) ?? "",
-        vintage: "",
-        drinkFrom: "",
-        drinkUntil: "",
-      };
-      setForm(bottleForm);
+      const { raw: b, sourceIndex } = bottles[0];
+      setForm(toBottleData(b));
+      setFormImageIndex(sourceIndex);
+      setError(failNote);
       setConfidence((b.confidence as string) ?? null);
       setStep("form");
 
@@ -146,29 +202,19 @@ export default function AddBottlePage() {
     }
 
     // Multiple bottles: go to selection view, enrich each in parallel
-    const initial: DetectedBottle[] = bottles.map(b => ({
-      name: (b.name as string) ?? "",
-      producer: (b.producer as string) ?? "",
-      region: (b.region as string) ?? "",
-      country: (b.country as string) ?? "",
-      category: (b.category as string) ?? "whisky",
-      subcategory: (b.subcategory as string) ?? "",
-      age: b.age != null ? String(b.age) : "",
-      abv: b.abv != null ? String(b.abv) : "",
-      caskType: (b.caskType as string) ?? "",
-      description: (b.description as string) ?? "",
-      smwsCode: (b.smwsCode as string) ?? "",
-      vintage: "",
-      drinkFrom: "",
-      drinkUntil: "",
+    const initial: DetectedBottle[] = bottles.map(({ raw: b, sourceIndex, soleInPhoto }) => ({
+      ...toBottleData(b),
       confidence: (b.confidence as string) ?? "low",
       selected: true,
       enriching: true,
       productImageUrl: null,
       price: null,
+      sourceIndex,
+      soleInPhoto,
     }));
 
     setDetected(initial);
+    setError(failNote);
     setStep("select");
 
     // Enrich each bottle in parallel
@@ -230,6 +276,11 @@ export default function AddBottlePage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url: bottle.productImageUrl }),
       });
+    } else if (bottle.soleInPhoto && images[bottle.sourceIndex]) {
+      // No product image found: fall back to the user's own photo, if it shows just this bottle
+      const fd = new FormData();
+      fd.append("image", images[bottle.sourceIndex].file);
+      await fetch(`/api/collection/${item.id}/images`, { method: "POST", body: fd });
     }
   }
 
@@ -282,9 +333,9 @@ export default function AddBottlePage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url: singleProductImageUrl }),
       });
-    } else if (imageFile) {
+    } else if (formImage) {
       const fd = new FormData();
-      fd.append("image", imageFile);
+      fd.append("image", formImage.file);
       await fetch(`/api/collection/${item.id}/images`, { method: "POST", body: fd });
     }
 
@@ -327,34 +378,61 @@ export default function AddBottlePage() {
             onClick={() => fileRef.current?.click()}
             className="border-2 border-dashed border-gold/30 hover:border-gold/60 rounded-lg p-12 text-center cursor-pointer transition-colors bg-navy-light"
           >
-            {preview && previewFailed ? (
-              // Most browsers other than Safari can't render HEIC; the server converts it on upload.
+            {images.length > 0 ? (
               <div>
-                <div className="text-5xl mb-4">🖼️</div>
-                <p className="text-gray-300">{imageFile?.name}</p>
-                <p className="text-gray-600 text-xs mt-1">Preview not available in this browser. It will still be identified and saved.</p>
-              </div>
-            ) : preview ? (
-              <div className="relative w-full h-64">
-                <Image src={preview} alt="Preview" fill className="object-contain rounded" unoptimized onError={() => setPreviewFailed(true)} />
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                  {images.map((img, idx) => (
+                    <div key={img.preview} className="relative h-36 rounded border border-gold/20 bg-gray-900 overflow-hidden flex items-center justify-center">
+                      {img.previewFailed ? (
+                        // Most browsers other than Safari can't render HEIC; the server converts it on upload.
+                        <div className="px-2 text-center">
+                          <div className="text-3xl mb-1">🖼️</div>
+                          <p className="text-gray-300 text-[10px] break-all line-clamp-2">{img.file.name}</p>
+                          <p className="text-gray-600 text-[9px] mt-0.5">No preview, will still be scanned</p>
+                        </div>
+                      ) : (
+                        <Image src={img.preview} alt={img.file.name} fill className="object-contain" unoptimized onError={() => markPreviewFailed(idx)} />
+                      )}
+                      <button
+                        type="button"
+                        onClick={(e) => { e.stopPropagation(); removeImage(idx); }}
+                        className="absolute top-1 right-1 w-6 h-6 rounded-full bg-black/70 text-gray-200 hover:text-white text-sm leading-none"
+                        aria-label={`Remove ${img.file.name}`}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+                <p className="text-gray-500 text-xs mt-4">
+                  {images.length} photo{images.length !== 1 ? "s" : ""} · drop or click to add more
+                </p>
               </div>
             ) : (
               <div>
                 <div className="text-5xl mb-4">📷</div>
-                <p className="text-gray-400">Drop a photo here or click to browse</p>
-                <p className="text-gray-600 text-xs mt-1">Single bottle or a full shelf — Claude will find them all</p>
+                <p className="text-gray-400">Drop photos here or click to browse</p>
+                <p className="text-gray-600 text-xs mt-1">Select as many as you like — single bottles or full shelves, Claude will find them all</p>
               </div>
             )}
-            <input ref={fileRef} type="file" accept="image/*,.heic,.heif" className="hidden" onChange={(e) => e.target.files?.[0] && handleFile(e.target.files[0])} />
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/*,.heic,.heif"
+              multiple
+              className="hidden"
+              onClick={(e) => e.stopPropagation()}
+              onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }}
+            />
           </div>
           {error && <p className="text-red-400 text-sm">{error}</p>}
           <div className="flex gap-3">
             <button
               onClick={handleIdentify}
-              disabled={!imageFile}
+              disabled={images.length === 0}
               className="flex-1 bg-gold hover:bg-gold-light disabled:opacity-40 text-navy font-semibold py-3 rounded-md text-sm transition-colors"
             >
-              Identify with Claude
+              {images.length > 1 ? `Identify ${images.length} Photos with Claude` : "Identify with Claude"}
             </button>
             <button
               onClick={() => setStep("form")}
@@ -370,10 +448,14 @@ export default function AddBottlePage() {
       {step === "detecting" && (
         <div className="flex flex-col items-center justify-center py-24 gap-4">
           <div className="w-12 h-12 border-2 border-gold/30 border-t-gold rounded-full animate-spin" />
-          <p className="text-gray-400 text-sm">Scanning for bottles…</p>
-          {preview && (
+          <p className="text-gray-400 text-sm">
+            {scanProgress && scanProgress.total > 1
+              ? `Scanning photos for bottles… ${scanProgress.done} of ${scanProgress.total} done`
+              : "Scanning for bottles…"}
+          </p>
+          {images.length === 1 && !images[0].previewFailed && (
             <div className="relative w-48 h-48 rounded-lg overflow-hidden border border-gold/20 opacity-50">
-              <Image src={preview} alt="Scanning" fill className="object-contain" unoptimized />
+              <Image src={images[0].preview} alt="Scanning" fill className="object-contain" unoptimized />
             </div>
           )}
         </div>
@@ -437,6 +519,7 @@ export default function AddBottlePage() {
                 <div className="p-3 space-y-0.5">
                   <p className="text-xs font-medium text-gray-100 leading-tight line-clamp-2">{bottle.name || "Unknown"}</p>
                   {bottle.producer && <p className="text-[10px] text-gray-500 truncate">{bottle.producer}</p>}
+                  {images.length > 1 && <p className="text-[9px] text-gray-600">Photo {bottle.sourceIndex + 1}</p>}
                   <div className="flex gap-2 mt-1.5 flex-wrap">
                     {bottle.age && <span className="text-[9px] px-1.5 py-0.5 bg-gray-800 text-gray-400 rounded">{bottle.age}yr</span>}
                     {bottle.abv && <span className="text-[9px] px-1.5 py-0.5 bg-gray-800 text-gray-400 rounded">{bottle.abv}%</span>}
@@ -505,9 +588,9 @@ export default function AddBottlePage() {
               Product image found — background will be removed on save
             </div>
           )}
-          {preview && (
+          {formImage && !formImage.previewFailed && (
             <div className="relative w-full h-48 rounded-lg overflow-hidden border border-gold/20">
-              <Image src={preview} alt="Bottle" fill className="object-contain" unoptimized />
+              <Image src={formImage.preview} alt="Bottle" fill className="object-contain" unoptimized />
             </div>
           )}
 
