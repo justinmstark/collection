@@ -21,6 +21,10 @@ function Nav() {
           <Link href="/" className="text-sm text-gray-300 hover:text-gold transition-colors">
             Collection
           </Link>
+          <Link href="/drinking" className="text-sm text-gray-300 hover:text-gold transition-colors">
+            <span className="sm:hidden">Drink</span>
+            <span className="hidden sm:inline">Drink Window</span>
+          </Link>
           {session && (
             <Link href="/collection/add" className="text-sm text-gray-300 hover:text-gold transition-colors">
               Add Bottle
