@@ -200,7 +200,7 @@ async function visionPick(items: Downloaded[], q: BottleQuery): Promise<number |
     .filter(Boolean).join(" ");
   try {
     const res = await client.chat.completions.create({
-      model: "gpt-4o-mini",
+      model: "gpt-4o",
       max_tokens: 50,
       response_format: { type: "json_object" },
       messages: [{
@@ -209,7 +209,7 @@ async function visionPick(items: Downloaded[], q: BottleQuery): Promise<number |
           {
             type: "text",
             text: `You are choosing a product photo for a collection catalogue. Bottle: ${desc}.
-Below are ${items.length} numbered images (1-${items.length}). Pick the one that is a clear photo of a single bottle of THIS product (label consistent with the name/producer; vintage may differ slightly). Reject images that are not an alcoholic drink bottle, show a different product, show many bottles, glasses, people, gift packs or are illustrations.
+Below are ${items.length} numbered images (1-${items.length}). Pick the one that is a clear photo of a single bottle of THIS product: the producer/brand and wine or spirit name on the label must match (vintage may differ slightly). A bottle of the same style from a different producer is NOT a match. Reject images that are not an alcoholic drink bottle, show a different product, show many bottles, glasses, people, gift packs or are illustrations.
 Reply with JSON only: {"best": <number or null>}`,
           },
           ...items.map(d => ({

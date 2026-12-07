@@ -28,6 +28,7 @@ interface DetectedBottle extends BottleData {
   enriching: boolean;
   productImageUrl: string | null;
   price: number | null;
+  priceSource: string | null;
   // Photo this bottle was found in, and whether it was the only bottle in it
   sourceIndex: number;
   soleInPhoto: boolean;
@@ -117,6 +118,7 @@ export default function AddBottlePage() {
   const [extra, setExtra] = useState({ quantity: "1", purchasePrice: "", purchaseDate: "", status: "sealed", notes: "" });
   const [singleEnriching, setSingleEnriching] = useState(false);
   const [singleProductImageUrl, setSingleProductImageUrl] = useState<string | null>(null);
+  const [singlePriceSource, setSinglePriceSource] = useState<string | null>(null);
   const [confidence, setConfidence] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -219,13 +221,21 @@ export default function AddBottlePage() {
         fetch("/api/bottles/enrich", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name: b.name, producer: b.producer ?? "", category: b.category, subcategory: b.subcategory }),
+          body: JSON.stringify({ name: b.name, producer: b.producer ?? "", category: b.category, subcategory: b.subcategory, age: b.age }),
         })
           .then(r => r.ok ? r.json() : null)
           .then(enriched => {
             if (!enriched) return;
             if (enriched.imageUrl) setSingleProductImageUrl(enriched.imageUrl);
             if (enriched.price) setExtra(prev => ({ ...prev, purchasePrice: String(enriched.price) }));
+            if (enriched.priceSource) setSinglePriceSource(enriched.priceSource);
+            if (enriched.drinkFrom || enriched.drinkUntil) {
+              setForm(prev => ({
+                ...prev,
+                drinkFrom: prev.drinkFrom || (enriched.drinkFrom ? String(enriched.drinkFrom) : ""),
+                drinkUntil: prev.drinkUntil || (enriched.drinkUntil ? String(enriched.drinkUntil) : ""),
+              }));
+            }
           })
           .finally(() => setSingleEnriching(false));
       }
@@ -240,6 +250,7 @@ export default function AddBottlePage() {
       enriching: true,
       productImageUrl: null,
       price: null,
+      priceSource: null,
       sourceIndex,
       soleInPhoto,
     }));
@@ -257,13 +268,21 @@ export default function AddBottlePage() {
       return fetch("/api/bottles/enrich", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: bottle.name, producer: bottle.producer, category: bottle.category, subcategory: bottle.subcategory, vintage: bottle.vintage }),
+        body: JSON.stringify({ name: bottle.name, producer: bottle.producer, category: bottle.category, subcategory: bottle.subcategory, vintage: bottle.vintage, age: bottle.age }),
       })
         .then(r => r.ok ? r.json() : null)
         .then(enriched => {
           setDetected(prev => prev.map((b, i) =>
             i === idx
-              ? { ...b, enriching: false, productImageUrl: enriched?.imageUrl ?? null, price: enriched?.price ?? null }
+              ? {
+                  ...b,
+                  enriching: false,
+                  productImageUrl: enriched?.imageUrl ?? null,
+                  price: enriched?.price ?? null,
+                  priceSource: enriched?.priceSource ?? null,
+                  drinkFrom: b.drinkFrom || (enriched?.drinkFrom ? String(enriched.drinkFrom) : ""),
+                  drinkUntil: b.drinkUntil || (enriched?.drinkUntil ? String(enriched.drinkUntil) : ""),
+                }
               : b
           ));
         })
@@ -282,6 +301,7 @@ export default function AddBottlePage() {
         country: bottle.country, category: bottle.category, subcategory: bottle.subcategory,
         age: bottle.age, abv: bottle.abv, caskType: bottle.caskType,
         description: bottle.description, smwsCode: bottle.smwsCode,
+        vintage: bottle.vintage, drinkFrom: bottle.drinkFrom, drinkUntil: bottle.drinkUntil,
       }),
     });
     const product = productRes.ok ? await productRes.json() : null;
@@ -295,7 +315,9 @@ export default function AddBottlePage() {
         quantity: 1,
         purchasePrice: bottle.price ?? null,
         status: "sealed",
-        valuationSource: "Market price estimate (auto-sourced at time of adding)",
+        valuationSource: bottle.priceSource
+          ? `${bottle.priceSource} (web price check at time of adding)`
+          : "Market price estimate (auto-sourced at time of adding)",
       }),
     });
     if (!itemRes.ok) return false;
@@ -361,9 +383,11 @@ export default function AddBottlePage() {
         productId,
         customName: form.name || null,
         ...extra,
-        valuationSource: singleProductImageUrl
-          ? "Market price estimate (auto-sourced at time of adding)"
-          : "Purchase price (manually entered)",
+        valuationSource: singlePriceSource
+          ? `${singlePriceSource} (web price check at time of adding)`
+          : singleProductImageUrl
+            ? "Market price estimate (auto-sourced at time of adding)"
+            : "Purchase price (manually entered)",
       }),
     });
     if (!ir.ok) { setError("Failed to save"); setSaving(false); return; }
