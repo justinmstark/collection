@@ -34,9 +34,17 @@ interface DetectedBottle extends BottleData {
 }
 
 interface UploadImage {
+  id: string;
   file: File;
   preview: string;
   previewFailed: boolean;
+  converting: boolean;
+}
+
+let uploadSeq = 0;
+
+function looksHeic(file: File): boolean {
+  return /^image\/hei[cf]/i.test(file.type) || /\.hei[cf]$/i.test(file.name);
 }
 
 type RawBottle = Record<string, unknown>;
@@ -118,14 +126,37 @@ export default function AddBottlePage() {
 
   function addFiles(files: FileList | File[] | null) {
     if (!files) return;
-    const added = Array.from(files).map(file => ({ file, preview: URL.createObjectURL(file), previewFailed: false }));
-    if (added.length) setImages(prev => [...prev, ...added]);
+    const added: UploadImage[] = Array.from(files).map(file => {
+      const heic = looksHeic(file);
+      return { id: `img${++uploadSeq}`, file, preview: heic ? "" : URL.createObjectURL(file), previewFailed: false, converting: heic };
+    });
+    if (!added.length) return;
+    setImages(prev => [...prev, ...added]);
     setError("");
+    // Most browsers can't display HEIC: convert to JPEG on the server so it previews everywhere
+    added.filter(img => img.converting).forEach(img => convertHeic(img));
+  }
+
+  async function convertHeic(img: UploadImage) {
+    let update: Partial<UploadImage> = { converting: false, previewFailed: true };
+    try {
+      const fd = new FormData();
+      fd.append("image", img.file);
+      const res = await fetch("/api/images/convert", { method: "POST", body: fd });
+      if (res.ok) {
+        const blob = await res.blob();
+        const file = new File([blob], img.file.name.replace(/\.hei[cf]$/i, "") + ".jpg", { type: "image/jpeg" });
+        update = { converting: false, previewFailed: false, file, preview: URL.createObjectURL(file) };
+      }
+    } catch {
+      // keep the original file; the server converts it again when scanning/saving
+    }
+    setImages(prev => prev.map(x => x.id === img.id ? { ...x, ...update } : x));
   }
 
   function removeImage(idx: number) {
     setImages(prev => {
-      URL.revokeObjectURL(prev[idx].preview);
+      if (prev[idx].preview) URL.revokeObjectURL(prev[idx].preview);
       return prev.filter((_, i) => i !== idx);
     });
   }
@@ -242,7 +273,7 @@ export default function AddBottlePage() {
     });
   }
 
-  async function saveBottle(bottle: DetectedBottle): Promise<void> {
+  async function saveBottle(bottle: DetectedBottle): Promise<boolean> {
     const productRes = await fetch("/api/products", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -267,7 +298,7 @@ export default function AddBottlePage() {
         valuationSource: "Market price estimate (auto-sourced at time of adding)",
       }),
     });
-    if (!itemRes.ok) return;
+    if (!itemRes.ok) return false;
     const item = await itemRes.json();
 
     if (bottle.productImageUrl) {
@@ -282,6 +313,7 @@ export default function AddBottlePage() {
       fd.append("image", images[bottle.sourceIndex].file);
       await fetch(`/api/collection/${item.id}/images`, { method: "POST", body: fd });
     }
+    return true;
   }
 
   async function handleAddSelected() {
@@ -289,9 +321,19 @@ export default function AddBottlePage() {
     if (toAdd.length === 0) return;
     setStep("saving");
     setSavingProgress({ done: 0, total: toAdd.length });
+    const failed: DetectedBottle[] = [];
     for (const bottle of toAdd) {
-      await saveBottle(bottle);
+      const ok = await saveBottle(bottle).catch(() => false);
+      if (!ok) failed.push(bottle);
       setSavingProgress(prev => prev ? { ...prev, done: prev.done + 1 } : null);
+    }
+    if (failed.length) {
+      // Keep only the failed bottles selected so the user can retry them
+      setDetected(prev => prev.map(b => ({ ...b, selected: failed.includes(b) })));
+      setError(`${failed.length} of ${toAdd.length} bottle${toAdd.length !== 1 ? "s" : ""} failed to save. They're still selected, so you can try again.`);
+      setSavingProgress(null);
+      setStep("select");
+      return;
     }
     router.push("/");
   }
@@ -382,8 +424,13 @@ export default function AddBottlePage() {
               <div>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                   {images.map((img, idx) => (
-                    <div key={img.preview} className="relative h-36 rounded border border-gold/20 bg-gray-900 overflow-hidden flex items-center justify-center">
-                      {img.previewFailed ? (
+                    <div key={img.id} className="relative h-36 rounded border border-gold/20 bg-gray-900 overflow-hidden flex items-center justify-center">
+                      {img.converting ? (
+                        <div className="flex flex-col items-center gap-2 text-gray-500">
+                          <div className="w-5 h-5 border border-gold/20 border-t-gold/60 rounded-full animate-spin" />
+                          <span className="text-[10px]">Converting HEIC…</span>
+                        </div>
+                      ) : img.previewFailed ? (
                         // Most browsers other than Safari can't render HEIC; the server converts it on upload.
                         <div className="px-2 text-center">
                           <div className="text-3xl mb-1">🖼️</div>
@@ -429,7 +476,7 @@ export default function AddBottlePage() {
           <div className="flex gap-3">
             <button
               onClick={handleIdentify}
-              disabled={images.length === 0}
+              disabled={images.length === 0 || images.some(img => img.converting)}
               className="flex-1 bg-gold hover:bg-gold-light disabled:opacity-40 text-navy font-semibold py-3 rounded-md text-sm transition-colors"
             >
               {images.length > 1 ? `Identify ${images.length} Photos with Claude` : "Identify with Claude"}
@@ -453,7 +500,7 @@ export default function AddBottlePage() {
               ? `Scanning photos for bottles… ${scanProgress.done} of ${scanProgress.total} done`
               : "Scanning for bottles…"}
           </p>
-          {images.length === 1 && !images[0].previewFailed && (
+          {images.length === 1 && images[0].preview && !images[0].previewFailed && (
             <div className="relative w-48 h-48 rounded-lg overflow-hidden border border-gold/20 opacity-50">
               <Image src={images[0].preview} alt="Scanning" fill className="object-contain" unoptimized />
             </div>
@@ -588,7 +635,7 @@ export default function AddBottlePage() {
               Product image found — background will be removed on save
             </div>
           )}
-          {formImage && !formImage.previewFailed && (
+          {formImage && formImage.preview && !formImage.previewFailed && (
             <div className="relative w-full h-48 rounded-lg overflow-hidden border border-gold/20">
               <Image src={formImage.preview} alt="Bottle" fill className="object-contain" unoptimized />
             </div>

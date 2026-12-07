@@ -38,13 +38,16 @@ export async function POST(req: NextRequest) {
   const body = await req.json();
 
   const price = body.purchasePrice ? parseFloat(body.purchasePrice) : null;
+  // Form inputs arrive as strings; Prisma needs an Int
+  const qty = parseInt(String(body.quantity ?? 1), 10);
+  const quantity = Number.isFinite(qty) && qty > 0 ? qty : 1;
 
   const item = await db.collectionItem.create({
     data: {
       userId,
       productId: body.productId ?? null,
       customName: body.customName ?? null,
-      quantity: body.quantity ?? 1,
+      quantity,
       purchasePrice: price,
       purchaseDate: body.purchaseDate ? new Date(body.purchaseDate) : null,
       status: body.status ?? "sealed",
