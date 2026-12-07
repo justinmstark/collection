@@ -222,6 +222,17 @@ export default function BottleDetailPage({ params }: { params: Promise<{ id: str
         </div>
       ),
     },
+    item.valuations?.[0] && {
+      label: "Estimated Value",
+      value: (
+        <span>
+          {new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD" }).format(item.valuations[0].value)}
+          <span className="block text-xs text-gray-500">
+            {[item.valuations[0].source, new Date(item.valuations[0].valuedAt).toLocaleDateString("en-AU")].filter(Boolean).join(" · ")}
+          </span>
+        </span>
+      ),
+    },
     item.purchasePrice && { label: "Purchase Price", value: `$${item.purchasePrice.toFixed(2)}` },
     item.purchaseDate && { label: "Purchased", value: new Date(item.purchaseDate).toLocaleDateString() },
   ].filter(Boolean) as { label: string; value: React.ReactNode }[];

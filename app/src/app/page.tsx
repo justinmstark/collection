@@ -290,6 +290,12 @@ export default function HomePage() {
                         {p?.smwsCode && (
                           <span className="text-xs text-gray-500 font-mono">{p.smwsCode}</span>
                         )}
+                        {/* Value column is hidden below lg; show it here instead */}
+                        {!readOnly && latestValue != null && (
+                          <span className="lg:hidden block text-xs text-gold/80">
+                            {new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD", maximumFractionDigits: 0 }).format(latestValue)}
+                          </span>
+                        )}
                       </td>
 
                       {/* Distillery */}
