@@ -53,6 +53,7 @@ export default function AddBottlePage() {
 
   const [step, setStep] = useState<"upload" | "detecting" | "select" | "form" | "saving">("upload");
   const [preview, setPreview] = useState<string | null>(null);
+  const [previewFailed, setPreviewFailed] = useState(false);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [detected, setDetected] = useState<DetectedBottle[]>([]);
   const [savingProgress, setSavingProgress] = useState<{ done: number; total: number } | null>(null);
@@ -70,6 +71,7 @@ export default function AddBottlePage() {
 
   function handleFile(file: File) {
     setImageFile(file);
+    setPreviewFailed(false);
     setPreview(URL.createObjectURL(file));
   }
 
@@ -325,9 +327,16 @@ export default function AddBottlePage() {
             onClick={() => fileRef.current?.click()}
             className="border-2 border-dashed border-gold/30 hover:border-gold/60 rounded-lg p-12 text-center cursor-pointer transition-colors bg-navy-light"
           >
-            {preview ? (
+            {preview && previewFailed ? (
+              // Most browsers other than Safari can't render HEIC; the server converts it on upload.
+              <div>
+                <div className="text-5xl mb-4">🖼️</div>
+                <p className="text-gray-300">{imageFile?.name}</p>
+                <p className="text-gray-600 text-xs mt-1">Preview not available in this browser. It will still be identified and saved.</p>
+              </div>
+            ) : preview ? (
               <div className="relative w-full h-64">
-                <Image src={preview} alt="Preview" fill className="object-contain rounded" unoptimized />
+                <Image src={preview} alt="Preview" fill className="object-contain rounded" unoptimized onError={() => setPreviewFailed(true)} />
               </div>
             ) : (
               <div>
@@ -336,7 +345,7 @@ export default function AddBottlePage() {
                 <p className="text-gray-600 text-xs mt-1">Single bottle or a full shelf — Claude will find them all</p>
               </div>
             )}
-            <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => e.target.files?.[0] && handleFile(e.target.files[0])} />
+            <input ref={fileRef} type="file" accept="image/*,.heic,.heif" className="hidden" onChange={(e) => e.target.files?.[0] && handleFile(e.target.files[0])} />
           </div>
           {error && <p className="text-red-400 text-sm">{error}</p>}
           <div className="flex gap-3">

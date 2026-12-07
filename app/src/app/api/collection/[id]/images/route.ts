@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { uploadImage } from "@/lib/s3";
+import { normalizeImage } from "@/lib/image";
 import { randomUUID } from "crypto";
 
 export const dynamic = 'force-dynamic';
@@ -23,10 +24,9 @@ export async function POST(req: NextRequest, { params }: Params) {
   const file = formData.get("image") as File | null;
   if (!file) return NextResponse.json({ error: "No image" }, { status: 400 });
 
-  const ext = file.name.split(".").pop() ?? "jpg";
+  const { buffer, contentType, ext } = await normalizeImage(file);
   const key = `${userId}/${id}/${randomUUID()}.${ext}`;
-  const buffer = Buffer.from(await file.arrayBuffer());
-  await uploadImage(key, buffer, file.type);
+  await uploadImage(key, buffer, contentType);
 
   const isPrimary = item.images.length === 0;
   const image = await db.itemImage.create({

@@ -2,7 +2,7 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   output: "standalone",
-  serverExternalPackages: ["pdfkit"],
+  serverExternalPackages: ["pdfkit", "heic-convert", "heic-decode", "libheif-js"],
   // Dev only: let other devices on the LAN (e.g. a phone) load the dev server.
   allowedDevOrigins: process.env.ALLOWED_DEV_ORIGINS?.split(",").map((s) => s.trim()).filter(Boolean),
   // Optional: serve MinIO through the app at /minio so images load from any device
