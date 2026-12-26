@@ -1,17 +1,17 @@
-# Nightly backups to a Longhorn volume: database dump (14-day retention) and an
+# Nightly backups onto the NAS (storage class `nfs`, 192.168.0.63, folder collection/backups-nfs): database dump (14-day retention) and an
 # incremental mirror of the image bucket. Runs at 16:00/16:30 UTC (02:00/02:30 AEST).
 # Restore a dump:  pg_restore --clean --if-exists -d "$DATABASE_URL" /backups/db/collection-<ts>.dump
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: backups
+  name: backups-nfs
   namespace: collection
 spec:
-  accessModes: [ReadWriteOnce]
-  storageClassName: longhorn
+  accessModes: [ReadWriteMany]
+  storageClassName: nfs
   resources:
     requests:
-      storage: 10Gi
+      storage: 50Gi
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -55,7 +55,7 @@ spec:
           volumes:
             - name: backups
               persistentVolumeClaim:
-                claimName: backups
+                claimName: backups-nfs
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -101,4 +101,4 @@ spec:
           volumes:
             - name: backups
               persistentVolumeClaim:
-                claimName: backups
+                claimName: backups-nfs
